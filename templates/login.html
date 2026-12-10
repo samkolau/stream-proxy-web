@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登录 - 代理测速控制台</title><link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-body">
+<div class="login-card">
+  <div class="brand-mark">SP</div>
+  <h1>代理测速控制台</h1><p class="muted">请登录后继续</p>
+  {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>用户名</label><input name="username" autocomplete="username" required autofocus>
+    <label>密码</label><input type="password" name="password" autocomplete="current-password" required>
+    <button class="primary full" type="submit">登录</button>
+  </form>
+</div>
+</body></html>

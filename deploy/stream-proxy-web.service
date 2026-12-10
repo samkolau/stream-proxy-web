@@ -1,0 +1,20 @@
+[Unit]
+Description=Stream Proxy Web Tester
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=www-data
+WorkingDirectory=/var/www/stream-proxy-web
+EnvironmentFile=/var/www/stream-proxy-web/.env
+ExecStart=/var/www/stream-proxy-web/venv/bin/gunicorn -c gunicorn.conf.py app:app
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/www/stream-proxy-web/data
+
+[Install]
+WantedBy=multi-user.target

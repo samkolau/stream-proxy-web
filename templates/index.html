@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>代理测速控制台</title><link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="brand-mark small">SP</span><div><strong>代理测速控制台</strong><small>Stream Proxy Tester</small></div></div>
+  <form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="ghost" type="submit">退出登录</button></form>
+</header>
+<main class="container">
+  <section class="hero">
+    <div><div class="eyebrow">WEB CONTROL PANEL</div><h1>直播源代理检测</h1><p>粘贴代理和直播源，配置请求头，启动并发检测。</p></div>
+    <div class="hero-icon">⌁</div>
+  </section>
+
+  <section class="panel">
+    <div class="section-title"><div><span class="step">01</span><h2>检测列表</h2></div><span class="hint">每行一条，# 开头的行会被忽略</span></div>
+    <div class="two-col">
+      <div class="field">
+        <label for="urls">直播源 URLs</label>
+        <textarea id="urls" rows="10" placeholder="https://example.com/live/channel.m3u8&#10;https://example.com/live/channel.mpd"></textarea>
+        <div class="field-foot"><span>支持 MPD / M3U8</span><span id="url-count">0 条</span></div>
+      </div>
+      <div class="field">
+        <label for="proxies">代理列表</label>
+        <textarea id="proxies" rows="10" placeholder="socks5h://user:password@1.2.3.4:1080&#10;http://1.2.3.4:8080"></textarea>
+        <div class="field-foot"><span>SOCKS5 / SOCKS5H / HTTP / HTTPS</span><span id="proxy-count">0 条</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="section-title"><div><span class="step">02</span><h2>请求头配置</h2></div><span class="hint">全部可留空</span></div>
+    <div class="notice"><strong>User-Agent 自动处理：</strong>留空时，网页会把当前浏览器的 User-Agent 传给后端用于请求直播源；填写后优先使用你填写的内容。</div>
+    <div class="two-col">
+      <div class="field"><label for="user-agent">User-Agent</label><input id="user-agent" placeholder="留空 = 当前浏览器 User-Agent"></div>
+      <div class="field"><label for="referer">Referer</label><input id="referer" placeholder="https://www.hotstar.com/"></div>
+      <div class="field"><label for="origin">Origin</label><input id="origin" placeholder="https://www.hotstar.com"></div>
+      <div class="field"><label for="cookie">Cookie</label><textarea id="cookie" rows="3" placeholder="hdntl=..."></textarea></div>
+    </div>
+    <div class="field">
+      <label for="custom-headers">自定义 Headers（高级）</label>
+      <textarea id="custom-headers" rows="4" placeholder="Accept: */*&#10;Accept-Language: en-US,en;q=0.9&#10;Authorization: Bearer YOUR_TOKEN&#10;X-Custom-Header: value"></textarea>
+      <div class="field-foot"><span>每行一个 Header-Name: value；同名字段会覆盖上方对应配置</span><span>不要粘贴不可信内容</span></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="section-title"><div><span class="step">03</span><h2>测试参数</h2></div><span class="hint">可按 VPS 性能调整</span></div>
+    <div class="settings-grid">
+      <div class="field"><label for="timeout">请求超时（秒）</label><input id="timeout" type="number" min="1" max="60" value="5"></div>
+      <div class="field"><label for="workers">并发代理数</label><input id="workers" type="number" min="1" max="100" value="20"></div>
+      <div class="field"><label for="max-mb">单源最大读取（MB）</label><input id="max-mb" type="number" min="0.1" max="20" step="0.1" value="2"></div>
+      <label class="check-field"><input id="redirects" type="checkbox" checked><span><b>跟随 HTTP 重定向</b><small>允许 301 / 302 跳转</small></span></label>
+    </div>
+    <div class="actions">
+      <button id="start-btn" class="primary">▶ 开始测试</button>
+      <button id="stop-btn" class="danger" disabled>■ 停止测试</button>
+      <button id="clear-btn" class="secondary">清空结果</button>
+      <span id="status-message" class="status-message">等待开始</span>
+    </div>
+    <div class="progress-wrap"><div class="progress-meta"><span>总体进度</span><strong id="progress-text">0 / 0</strong></div><div class="progress"><div id="progress-bar"></div></div></div>
+  </section>
+
+  <section class="stats">
+    <div class="stat-card"><span>代理总数</span><strong id="stat-total">0</strong></div>
+    <div class="stat-card"><span>已完成</span><strong id="stat-done">0</strong></div>
+    <div class="stat-card"><span>全部源成功</span><strong id="stat-success">0</strong></div>
+    <div class="stat-card"><span>直播源数量</span><strong id="stat-urls">0</strong></div>
+  </section>
+
+  <section class="panel">
+    <div class="section-title"><div><span class="step">04</span><h2>测试排名</h2></div><div class="download-actions"><a id="download-success" class="download disabled" href="#">下载 success.txt</a><a id="download-results" class="download disabled" href="#">下载 results.txt</a></div></div>
+    <div class="table-wrap">
+      <table><thead><tr><th>#</th><th>代理</th><th>成功数</th><th>平均耗时</th><th>全部成功</th></tr></thead><tbody id="result-body"><tr><td colspan="5" class="empty">暂无测试结果</td></tr></tbody></table>
+    </div>
+    <p class="footnote">说明：代理按成功数量从高到低、平均耗时从低到高排序。代理地址可能包含认证信息，下载文件请妥善保管。</p>
+  </section>
+  <footer>Private instance · 仅供已授权用户使用</footer>
+</main>
+<script>window.APP_CSRF = {{ csrf_token()|tojson }};</script>
+<script src="/static/app.js"></script>
+</body></html>
