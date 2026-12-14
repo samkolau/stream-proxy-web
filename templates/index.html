@@ -15,6 +15,12 @@
     <div class="hero-icon">⌁</div>
   </section>
 
+  <nav class="mode-tabs" aria-label="检测栏目">
+    <button type="button" class="mode-tab active" data-mode="live">直播源代理检测</button>
+    <button type="button" class="mode-tab" data-mode="proxy">代理有效性检测</button>
+  </nav>
+
+  <div id="live-panel">
   <section class="panel">
     <div class="section-title"><div><span class="step">01</span><h2>检测列表</h2></div><span class="hint">每行一条，# 开头的行会被忽略</span></div>
     <div class="two-col">
@@ -78,6 +84,44 @@
     </div>
     <p class="footnote">说明：代理按成功数量从高到低、平均耗时从低到高排序。代理地址可能包含认证信息，下载文件请妥善保管。</p>
   </section>
+  </div>
+
+  <div id="proxy-panel" hidden>
+    <section class="panel">
+      <div class="section-title"><div><span class="step">01</span><h2>代理列表</h2></div><span class="hint">每行一个代理，支持 # 注释行</span></div>
+      <div class="field">
+        <label for="check-proxies">SOCKS5 / HTTP 代理</label>
+        <textarea id="check-proxies" rows="11" placeholder="socks5://user:password@1.2.3.4:1080&#10;socks5h://1.2.3.4:1080&#10;http://user:password@1.2.3.4:8080&#10;https://1.2.3.4:8443&#10;1.2.3.4:1080"></textarea>
+        <div class="field-foot"><span>支持 SOCKS5、SOCKS5H、HTTP、HTTPS；不写协议默认 SOCKS5</span><span id="check-proxy-count">0 条</span></div>
+      </div>
+      <div class="settings-grid proxy-settings">
+        <div class="field"><label for="check-timeout">单个代理超时（秒）</label><input id="check-timeout" type="number" min="2" max="30" value="8"></div>
+        <div class="field"><label for="check-workers">并发数</label><input id="check-workers" type="number" min="1" max="50" value="20"></div>
+      </div>
+      <div class="actions">
+        <button id="check-start-btn" class="primary">▶ 开始检测</button>
+        <button id="check-stop-btn" class="danger" disabled>■ 停止检测</button>
+        <button id="check-clear-btn" class="secondary">清空结果</button>
+        <span id="check-status-message" class="status-message">等待开始</span>
+      </div>
+      <div class="progress-wrap"><div class="progress-meta"><span>检测进度</span><strong id="check-progress-text">0 / 0</strong></div><div class="progress"><div id="check-progress-bar"></div></div></div>
+    </section>
+
+    <section class="stats">
+      <div class="stat-card"><span>代理总数</span><strong id="check-stat-total">0</strong></div>
+      <div class="stat-card"><span>已完成</span><strong id="check-stat-done">0</strong></div>
+      <div class="stat-card"><span>有效代理</span><strong id="check-stat-success">0</strong></div>
+      <div class="stat-card"><span>无效代理</span><strong id="check-stat-failed">0</strong></div>
+    </section>
+
+    <section class="panel">
+      <div class="section-title"><div><span class="step">02</span><h2>代理出口 IP</h2></div><div class="download-actions"><a id="check-download-success" class="download disabled" href="#">下载有效代理</a><a id="check-download-results" class="download disabled" href="#">下载完整结果</a></div></div>
+      <div class="table-wrap">
+        <table><thead><tr><th>#</th><th>代理地址</th><th>出口 IP</th><th>延迟</th><th>检测结果</th></tr></thead><tbody id="check-result-body"><tr><td colspan="5" class="empty">暂无检测结果</td></tr></tbody></table>
+      </div>
+      <p class="footnote">说明：仅验证代理能否通过 HTTPS 请求获取出口 IP，不检测地区、运营商或直播源可用性。网页会隐藏代理认证密码；下载文件保留原始代理地址，请妥善保管。</p>
+    </section>
+  </div>
   <footer>Private instance · 仅供已授权用户使用</footer>
 </main>
 <script>window.APP_CSRF = {{ csrf_token()|tojson }};</script>
