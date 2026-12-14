@@ -189,6 +189,9 @@ async function refreshProxyCheckStatus() {
     $("check-status-message").textContent = data.message || "等待开始";
     renderProxyCheckResults(data.results);
     proxyCheckRunning = !!data.running;
+    if ((proxyCheckRunning || Number(data.geo_pending) > 0) && !proxyCheckPoller) {
+      proxyCheckPoller = setInterval(refreshProxyCheckStatus, 1000);
+    }
     $("check-start-btn").disabled = proxyCheckRunning;
     $("check-stop-btn").disabled = !proxyCheckRunning;
     const hasRun = !!data.run_id;
