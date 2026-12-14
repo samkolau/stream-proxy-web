@@ -149,13 +149,14 @@ updateCheckProxyCount();
 function renderProxyCheckResults(results) {
   const body = $("check-result-body");
   if (!results || !results.length) {
-    body.innerHTML = '<tr><td colspan="7" class="empty">暂无检测结果</td></tr>';
+    body.innerHTML = '<tr><td colspan="8" class="empty">暂无检测结果</td></tr>';
     return;
   }
   body.innerHTML = results.map((r, i) => {
     const location = [r.country, r.region, r.city].filter(Boolean).join(" / ") || "—";
     const provider = r.isp || r.organization || "—";
     const providerDetails = [r.organization, r.asn].filter(Boolean).join(" | ");
+    const ipType = r.success ? (r.ip_type || "未知") : "—";
     return `
     <tr>
       <td>${i + 1}</td>
@@ -163,6 +164,7 @@ function renderProxyCheckResults(results) {
       <td>${r.success ? escapeHtml(r.exit_ip) : "—"}</td>
       <td title="${escapeHtml(r.country_code || "")}">${r.success ? escapeHtml(location) : "—"}</td>
       <td title="${escapeHtml(providerDetails)}">${r.success ? escapeHtml(provider) : "—"}</td>
+      <td>${escapeHtml(ipType)}</td>
       <td>${Number(r.latency || 0)}ms</td>
       <td>${r.success ? '<span class="pill good">有效</span>' : `<span class="pill bad" title="${escapeHtml(r.error || "")}">无效：${escapeHtml(r.error || "检测失败")}</span>`}</td>
     </tr>`;
