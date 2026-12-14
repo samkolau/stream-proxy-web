@@ -14,6 +14,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
 
 import requests
+from requests.adapters import HTTPAdapter
+from requests.packages.urllib3.util.retry import Retry
 from flask import Flask, render_template, request, redirect, url_for, session, jsonify, send_file, abort
 from werkzeug.security import check_password_hash
 
