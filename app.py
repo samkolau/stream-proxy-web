@@ -350,6 +350,39 @@ def normalize_check_proxy(value):
     return raw, parsed.geturl()
 
 
+# 常见运营商名称中文映射；未命中时保留 IP 数据库返回的原始名称。
+PROVIDER_NAME_MAP = (
+    ("china telecom", "中国电信"),
+    ("chinanet", "中国电信"),
+    ("china unicom", "中国联通"),
+    ("china mobile", "中国移动"),
+    ("cmnet", "中国移动"),
+    ("china broadnet", "中国广电"),
+    ("cbn", "中国广电"),
+    ("chunghwa telecom", "中华电信"),
+    ("taiwan mobile", "台湾大哥大"),
+    ("far eas tone", "远传电信"),
+    ("far eas tone telecommunications", "远传电信"),
+    ("singtel", "新加坡电信"),
+    ("starhub", "星和电信"),
+    ("telekom malaysia", "马来西亚电信"),
+    ("maxis", "明讯"),
+    ("softbank", "软银"),
+)
+
+
+def normalize_provider_name(name):
+    """将可识别的常见运营商名称转为中文；未知名称原样返回。"""
+    if not isinstance(name, str) or not name.strip():
+        return name or ""
+    original = name.strip()
+    lowered = original.casefold()
+    for keyword, chinese_name in PROVIDER_NAME_MAP:
+        if keyword in lowered:
+            return chinese_name
+    return original
+
+
 def classify_ip_type(geo):
     """根据 ip-api 标记给出保守的 IP 类型判断；不把未标记机房直接等同于家宽。"""
     hosting = geo.get("hosting") is True
@@ -472,8 +505,8 @@ def apply_geo_result(future, result, run_id, run_dir, run_results):
             "country_code": geo.get("country_code", ""),
             "region": geo.get("region", result.get("region", "")),
             "city": geo.get("city", result.get("city", "")),
-            "isp": geo.get("isp") or result.get("isp", ""),
-            "organization": geo.get("organization", ""),
+            "isp": normalize_provider_name(geo.get("isp") or result.get("isp", "")),
+            "organization": normalize_provider_name(geo.get("organization", "")),
             "asn": geo.get("asn", ""),
             "mobile": geo.get("mobile", False),
             "is_proxy": geo.get("proxy", False),
