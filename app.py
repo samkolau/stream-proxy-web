@@ -270,10 +270,13 @@ proxy_check_lock = threading.RLock()
 proxy_check_stop_event = threading.Event()
 proxy_check_state = {
     "running": False, "run_id": None, "total": 0, "completed": 0,
-    "success_count": 0, "results": [], "message": "等待开始",
+    "success_count": 0, "results": [], "message": "等待开始", "geo_pending": 0,
 }
 proxy_check_thread = None
-PROXY_IP_TEST_URL = "https://api.ipify.org?format=json"
+# 归属地查询独立于代理连通性检测，避免 ip-api 免费接口限速拖慢主检测。
+geo_executor = ThreadPoolExecutor(max_workers=1)
+PROXY_IP_TEST_URL = "https://myip.ipip.net"
+FALLBACK_PROXY_IP_TEST_URL = "https://api.ipify.org?format=json"
 
 # ip-api.com 免费接口限制约 45 次/分钟；缓存重复出口 IP，并将不同 IP 查询间隔设为 1.5 秒。
 GEO_API_URL = "http://ip-api.com/json/"
@@ -364,40 +367,72 @@ def classify_ip_type(geo):
     return "未知"
 
 
+def create_proxy_check_session():
+    session = requests.Session()
+    retry = Retry(
+        total=2,
+        connect=2,
+        read=1,
+        status=2,
+        backoff_factor=0.25,
+        status_forcelist=[429, 500, 502, 503, 504],
+        allowed_methods=frozenset(["GET"]),
+        raise_on_status=False,
+    )
+    adapter = HTTPAdapter(max_retries=retry, pool_connections=20, pool_maxsize=20)
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
+
+
+def parse_ipip_response(text):
+    """解析 myip.ipip.net 文本，提取出口 IPv4 和中文归属地。"""
+    normalized = re.sub(r"\s+", " ", (text or "").strip())
+    match = re.search(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", normalized)
+    exit_ip = match.group(0) if match else ""
+    location_match = re.search(r"来自于[：:]\s*(.+)$", normalized)
+    location_text = location_match.group(1).strip() if location_match else ""
+    return exit_ip, location_text
+
+
 def check_exit_ip(proxy_text, timeout):
     started = time.perf_counter()
+    session = None
     try:
         original, proxy_url = normalize_check_proxy(proxy_text)
-        response = requests.get(
-            PROXY_IP_TEST_URL,
-            proxies={"http": proxy_url, "https": proxy_url},
-            timeout=(min(timeout, 10), timeout),
-            headers={"User-Agent": "StreamProxyWeb/1.0"},
-        )
+        session = create_proxy_check_session()
+        request_options = {
+            "proxies": {"http": proxy_url, "https": proxy_url},
+            "timeout": (min(timeout, 5), timeout),
+            "headers": {"User-Agent": "Mozilla/5.0 StreamProxyWeb/1.0"},
+        }
+
+        response = session.get(PROXY_IP_TEST_URL, **request_options)
         response.raise_for_status()
-        try:
+        exit_ip, ipip_location = parse_ipip_response(response.text)
+
+        # IPIP 响应未能解析时回退到 ipify，兼容非标准响应和部分网络环境。
+        if not exit_ip:
+            response = session.get(FALLBACK_PROXY_IP_TEST_URL, **request_options)
+            response.raise_for_status()
             payload = response.json()
             exit_ip = str(payload.get("ip", "")).strip()
-        except (ValueError, AttributeError):
-            exit_ip = response.text.strip()
-        exit_ip = exit_ip.splitlines()[0].strip() if exit_ip else ""
+
         ipaddress.ip_address(exit_ip)
         latency = round((time.perf_counter() - started) * 1000)
-        geo = lookup_exit_ip_geo(exit_ip)
+
+        # IP 连通性检测立即返回；ip-api 归属地/类型查询由独立后台线程补充。
+        location_parts = ipip_location.split() if ipip_location else []
+        country = location_parts[0] if len(location_parts) >= 1 else ""
+        region = location_parts[1] if len(location_parts) >= 2 else ""
+        city = " ".join(location_parts[2:-1]) if len(location_parts) >= 4 else (location_parts[2] if len(location_parts) == 3 else "")
+        isp = location_parts[-1] if len(location_parts) >= 2 else ""
         return {
             "proxy": original, "exit_ip": exit_ip,
-            "country": geo.get("country", ""),
-            "country_code": geo.get("country_code", ""),
-            "region": geo.get("region", ""),
-            "city": geo.get("city", ""),
-            "isp": geo.get("isp", ""),
-            "organization": geo.get("organization", ""),
-            "asn": geo.get("asn", ""),
-            "mobile": geo.get("mobile", False),
-            "proxy": geo.get("proxy", False),
-            "hosting": geo.get("hosting", False),
-            "ip_type": classify_ip_type(geo),
-            "latency": latency,
+            "country": country, "country_code": "", "region": region, "city": city,
+            "isp": isp, "organization": "", "asn": "",
+            "mobile": False, "is_proxy": False, "hosting": False,
+            "ip_type": "查询中", "latency": latency,
             "success": True, "error": "",
         }
     except Exception as exc:
@@ -406,6 +441,57 @@ def check_exit_ip(proxy_text, timeout):
             "latency": round((time.perf_counter() - started) * 1000),
             "success": False, "error": re.sub(r"(://[^:/@\s]+):([^@/\s]+)@", r"\1:****@", str(exc)).replace("\n", " ")[:180],
         }
+    finally:
+        if session:
+            session.close()
+
+
+def write_proxy_check_results(run_dir, results):
+    with file_lock:
+        with (run_dir / "results.txt").open("w", encoding="utf-8") as f:
+            for result in results:
+                location = " / ".join(x for x in (result.get("country", ""), result.get("region", ""), result.get("city", "")) if x) or "-"
+                provider = result.get("isp") or result.get("organization") or "-"
+                f.write(
+                    f'{result["proxy"]} | {result["exit_ip"] or "-"} | {location} | '
+                    f'{provider} | {result.get("ip_type", "-")} | {result.get("asn", "-")} | '
+                    f'{result["latency"]}ms | { "成功" if result["success"] else result["error"] }\n'
+                )
+
+
+def apply_geo_result(future, result, run_dir):
+    try:
+        geo = future.result()
+    except Exception:
+        geo = {}
+    if geo:
+        result.update({
+            "country": geo.get("country", result.get("country", "")),
+            "country_code": geo.get("country_code", ""),
+            "region": geo.get("region", result.get("region", "")),
+            "city": geo.get("city", result.get("city", "")),
+            "isp": geo.get("isp") or result.get("isp", ""),
+            "organization": geo.get("organization", ""),
+            "asn": geo.get("asn", ""),
+            "mobile": geo.get("mobile", False),
+            "is_proxy": geo.get("proxy", False),
+            "hosting": geo.get("hosting", False),
+            "ip_type": classify_ip_type(geo),
+        })
+    else:
+        result["ip_type"] = "未知"
+
+    with proxy_check_lock:
+        current = proxy_check_state.get("results", [])
+        for item in current:
+            if item.get("proxy") == result.get("proxy") and item.get("exit_ip") == result.get("exit_ip"):
+                item.update(result)
+                break
+        proxy_check_state["geo_pending"] = max(0, proxy_check_state.get("geo_pending", 0) - 1)
+        if not proxy_check_state.get("running") and proxy_check_state["geo_pending"] == 0:
+            proxy_check_state["message"] = "检测完成"
+        snapshot = [dict(item) for item in proxy_check_state.get("results", [])]
+    write_proxy_check_results(run_dir, snapshot)
 
 
 def run_proxy_check(run_id, proxies, timeout, max_workers):
@@ -430,15 +516,25 @@ def run_proxy_check(run_id, proxies, timeout, max_workers):
                     proxy_check_state["results"] = results.copy()
                     proxy_check_state["completed"] += 1
                     proxy_check_state["success_count"] = sum(1 for x in results if x["success"])
-                with (run_dir / "results.txt").open("a", encoding="utf-8") as f:
-                    location = " / ".join(x for x in (result.get("country", ""), result.get("region", ""), result.get("city", "")) if x) or "-"
-                    provider = result.get("isp") or result.get("organization") or "-"
-                    f.write(f'{result["proxy"]} | {result["exit_ip"] or "-"} | {location} | {provider} | {result.get("ip_type", "-")} | {result.get("asn", "-")} | {result["latency"]}ms | { "成功" if result["success"] else result["error"] }\n')
+                    if result["success"]:
+                        proxy_check_state["geo_pending"] = proxy_check_state.get("geo_pending", 0) + 1
+                    snapshot = [dict(item) for item in results]
+                write_proxy_check_results(run_dir, snapshot)
                 if result["success"]:
                     with (run_dir / "success.txt").open("a", encoding="utf-8") as f:
                         f.write(result["proxy"] + "\n")
+                    geo_future = geo_executor.submit(lookup_exit_ip_geo, result["exit_ip"])
+                    geo_future.add_done_callback(
+                        lambda done, item=result: apply_geo_result(done, item, run_dir)
+                    )
         with proxy_check_lock:
-            proxy_check_state["message"] = "测试已停止" if proxy_check_stop_event.is_set() else "检测完成"
+            proxy_check_state["running"] = False
+            if proxy_check_stop_event.is_set():
+                proxy_check_state["message"] = "测试已停止"
+            elif proxy_check_state.get("geo_pending", 0):
+                proxy_check_state["message"] = "代理检测完成，归属地和 IP 类型正在后台补充"
+            else:
+                proxy_check_state["message"] = "检测完成"
     finally:
         with proxy_check_lock:
             proxy_check_state["running"] = False
@@ -480,7 +576,7 @@ def api_proxy_check_start():
     with proxy_check_lock:
         proxy_check_state = {
             "running": True, "run_id": run_id, "total": len(proxies),
-            "completed": 0, "success_count": 0, "results": [], "message": "正在检测代理出口 IP",
+            "completed": 0, "success_count": 0, "results": [], "message": "正在检测代理出口 IP", "geo_pending": 0,
         }
     proxy_check_thread = threading.Thread(
         target=run_proxy_check, args=(run_id, proxies, timeout, max_workers), daemon=True
