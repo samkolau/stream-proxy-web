@@ -322,7 +322,7 @@ def check_exit_ip(proxy_text, timeout):
         return {
             "proxy": proxy_text.strip(), "exit_ip": "",
             "latency": round((time.perf_counter() - started) * 1000),
-            "success": False, "error": str(exc).replace("\\n", " ")[:180],
+            "success": False, "error": re.sub(r"(://[^:/@\\s]+):([^@/\\s]+)@", r"\\1:****@", str(exc)).replace("\\n", " ")[:180],
         }
 
 
@@ -337,9 +337,10 @@ def run_proxy_check(run_id, proxies, timeout, max_workers):
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [executor.submit(check_exit_ip, item, timeout) for item in proxies]
             for future in as_completed(futures):
-                if proxy_check_stop_event.is_set():
-                    # 未开始的任务仍会被收集；已运行请求在超时后退出。
-                    pass
+                if proxy_check_stop_event.is_set() and not future.running():
+                    future.cancel()
+                if future.cancelled():
+                    continue
                 result = future.result()
                 results.append(result)
                 results.sort(key=lambda x: (not x["success"], x["latency"]))
