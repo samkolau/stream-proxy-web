@@ -4,4 +4,4 @@
 
 
 /* 代理出口 IP 结果表：加宽归属地列，后续列顺延显示。 */
-#proxy-check-table{min-width:1320px;table-layout:auto}#proxy-check-table th:nth-child(4),#proxy-check-table td:nth-child(4){width:360px;min-width:360px;white-space:nowrap}#proxy-check-table th:nth-child(5),#proxy-check-table td:nth-child(5){min-width:190px}#proxy-check-table th:nth-child(6),#proxy-check-table td:nth-child(6){min-width:130px;white-space:nowrap}#proxy-check-table th:nth-child(2),#proxy-check-table td:nth-child(2){min-width:300px}
+#proxy-check-table{min-width:1320px;table-layout:auto}#proxy-check-table th:nth-child(4),#proxy-check-table td:nth-child(4){width:160px;min-width:160px;white-space:nowrap}#proxy-check-table th:nth-child(5),#proxy-check-table td:nth-child(5){min-width:190px}#proxy-check-table th:nth-child(6),#proxy-check-table td:nth-child(6){min-width:130px;white-space:nowrap}#proxy-check-table th:nth-child(2),#proxy-check-table td:nth-child(2){min-width:300px}
