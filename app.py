@@ -349,9 +349,9 @@ def run_proxy_check(run_id, proxies, timeout, max_workers):
                     proxy_check_state["completed"] += 1
                     proxy_check_state["success_count"] = sum(1 for x in results if x["success"])
                 with (run_dir / "results.txt").open("a", encoding="utf-8") as f:
-                    f.write(f'{result["proxy"]} | {result["exit_ip"] or "-"} | {result["latency"]}ms | { "成功" if result["success"] else result["error"] }\\n')
+                    f.write(f'{result["proxy"]} | {result["exit_ip"] or "-"} | {result["latency"]}ms | { "成功" if result["success"] else result["error"] }\n')
                 if result["success"]:
-                    with (run_dir / "success.txt").open("a", encoding="utf-8") as f:
+                        f.write(result["proxy"] + "\n")
                         f.write(result["proxy"] + "\\n")
         with proxy_check_lock:
             proxy_check_state["message"] = "测试已停止" if proxy_check_stop_event.is_set() else "检测完成"
