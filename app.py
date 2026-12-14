@@ -297,7 +297,7 @@ def lookup_exit_ip_geo(ip):
         try:
             response = requests.get(
                 GEO_API_URL + ip,
-                params={"fields": GEO_API_FIELDS},
+                params={"fields": GEO_API_FIELDS, "lang": "zh-CN"},
                 timeout=5,
                 headers={"User-Agent": "StreamProxyWeb/1.0"},
             )
