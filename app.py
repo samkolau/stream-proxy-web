@@ -461,7 +461,7 @@ def write_proxy_check_results(run_dir, results):
                 )
 
 
-def apply_geo_result(future, result, run_dir):
+def apply_geo_result(future, result, run_id, run_dir, run_results):
     try:
         geo = future.result()
     except Exception:
@@ -484,15 +484,20 @@ def apply_geo_result(future, result, run_dir):
         result["ip_type"] = "未知"
 
     with proxy_check_lock:
-        current = proxy_check_state.get("results", [])
-        for item in current:
+        for item in run_results:
             if item.get("proxy") == result.get("proxy") and item.get("exit_ip") == result.get("exit_ip"):
                 item.update(result)
                 break
-        proxy_check_state["geo_pending"] = max(0, proxy_check_state.get("geo_pending", 0) - 1)
-        if not proxy_check_state.get("running") and proxy_check_state["geo_pending"] == 0:
-            proxy_check_state["message"] = "检测完成"
-        snapshot = [dict(item) for item in proxy_check_state.get("results", [])]
+        snapshot = [dict(item) for item in run_results]
+        if proxy_check_state.get("run_id") == run_id:
+            current = proxy_check_state.get("results", [])
+            for item in current:
+                if item.get("proxy") == result.get("proxy") and item.get("exit_ip") == result.get("exit_ip"):
+                    item.update(result)
+                    break
+            proxy_check_state["geo_pending"] = max(0, proxy_check_state.get("geo_pending", 0) - 1)
+            if not proxy_check_state.get("running") and proxy_check_state["geo_pending"] == 0:
+                proxy_check_state["message"] = "检测完成"
     write_proxy_check_results(run_dir, snapshot)
 
 
@@ -527,7 +532,7 @@ def run_proxy_check(run_id, proxies, timeout, max_workers):
                         f.write(result["proxy"] + "\n")
                     geo_future = geo_executor.submit(lookup_exit_ip_geo, result["exit_ip"])
                     geo_future.add_done_callback(
-                        lambda done, item=result: apply_geo_result(done, item, run_dir)
+                        lambda done, item=result, items=results: apply_geo_result(done, item, run_id, run_dir, items)
                     )
         with proxy_check_lock:
             proxy_check_state["running"] = False
