@@ -3,6 +3,7 @@
 import os
 import re
 import json
+import ipaddress
 import time
 import uuid
 import hmac
@@ -262,6 +263,171 @@ def run_tests(run_id, proxies, urls, headers, options, browser_ua):
     finally:
         with state_lock:
             state["running"] = False
+
+
+# 独立的代理出口 IP 有效性检测任务，不与直播源检测任务共享状态。
+proxy_check_lock = threading.RLock()
+proxy_check_stop_event = threading.Event()
+proxy_check_state = {
+    "running": False, "run_id": None, "total": 0, "completed": 0,
+    "success_count": 0, "results": [], "message": "等待开始",
+}
+proxy_check_thread = None
+PROXY_IP_TEST_URL = "https://api.ipify.org?format=json"
+
+
+def normalize_check_proxy(value):
+    raw = value.strip()
+    if not raw:
+        raise ValueError("代理地址为空")
+    if "://" not in raw:
+        raw = "socks5h://" + raw
+    parsed = urlparse(raw)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("socks5", "socks5h", "http", "https"):
+        raise ValueError("仅支持 SOCKS5、SOCKS5H、HTTP、HTTPS")
+    if not parsed.hostname or not parsed.port:
+        raise ValueError("代理地址格式错误，应为 IP:端口 或 协议://用户:密码@IP:端口")
+    if parsed.port < 1 or parsed.port > 65535:
+        raise ValueError("代理端口无效")
+    if scheme == "socks5":
+        parsed = parsed._replace(scheme="socks5h")
+    return raw, parsed.geturl()
+
+
+def check_exit_ip(proxy_text, timeout):
+    started = time.perf_counter()
+    try:
+        original, proxy_url = normalize_check_proxy(proxy_text)
+        response = requests.get(
+            PROXY_IP_TEST_URL,
+            proxies={"http": proxy_url, "https": proxy_url},
+            timeout=(min(timeout, 10), timeout),
+            headers={"User-Agent": "StreamProxyWeb/1.0"},
+        )
+        response.raise_for_status()
+        try:
+            payload = response.json()
+            exit_ip = str(payload.get("ip", "")).strip()
+        except (ValueError, AttributeError):
+            exit_ip = response.text.strip()
+        exit_ip = exit_ip.splitlines()[0].strip() if exit_ip else ""
+        ipaddress.ip_address(exit_ip)
+        return {
+            "proxy": original, "exit_ip": exit_ip,
+            "latency": round((time.perf_counter() - started) * 1000),
+            "success": True, "error": "",
+        }
+    except Exception as exc:
+        return {
+            "proxy": proxy_text.strip(), "exit_ip": "",
+            "latency": round((time.perf_counter() - started) * 1000),
+            "success": False, "error": str(exc).replace("\\n", " ")[:180],
+        }
+
+
+def run_proxy_check(run_id, proxies, timeout, max_workers):
+    global proxy_check_state
+    run_dir = DATA_DIR / ("proxy-" + run_id)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "success.txt").write_text("", encoding="utf-8")
+    (run_dir / "results.txt").write_text("", encoding="utf-8")
+    results = []
+    try:
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = [executor.submit(check_exit_ip, item, timeout) for item in proxies]
+            for future in as_completed(futures):
+                if proxy_check_stop_event.is_set():
+                    # 未开始的任务仍会被收集；已运行请求在超时后退出。
+                    pass
+                result = future.result()
+                results.append(result)
+                results.sort(key=lambda x: (not x["success"], x["latency"]))
+                with proxy_check_lock:
+                    proxy_check_state["results"] = results.copy()
+                    proxy_check_state["completed"] += 1
+                    proxy_check_state["success_count"] = sum(1 for x in results if x["success"])
+                with (run_dir / "results.txt").open("a", encoding="utf-8") as f:
+                    f.write(f'{result["proxy"]} | {result["exit_ip"] or "-"} | {result["latency"]}ms | { "成功" if result["success"] else result["error"] }\\n')
+                if result["success"]:
+                    with (run_dir / "success.txt").open("a", encoding="utf-8") as f:
+                        f.write(result["proxy"] + "\\n")
+        with proxy_check_lock:
+            proxy_check_state["message"] = "测试已停止" if proxy_check_stop_event.is_set() else "检测完成"
+    finally:
+        with proxy_check_lock:
+            proxy_check_state["running"] = False
+
+
+@app.get("/api/proxy-check/status")
+@login_required
+def api_proxy_check_status():
+    with proxy_check_lock:
+        return jsonify(dict(proxy_check_state))
+
+
+@app.post("/api/proxy-check/start")
+@login_required
+def api_proxy_check_start():
+    global proxy_check_thread, proxy_check_state
+    if not verify_csrf():
+        return jsonify({"error": "CSRF 验证失败，请刷新页面"}), 400
+    if proxy_check_thread and proxy_check_thread.is_alive():
+        return jsonify({"error": "代理有效性检测任务正在运行"}), 409
+    data = request.get_json(silent=True) or {}
+    proxies = parse_lines(data.get("proxies"))
+    if not proxies:
+        return jsonify({"error": "请至少填写一个代理地址"}), 400
+    if len(proxies) > 2000:
+        return jsonify({"error": "单次最多检测 2000 个代理"}), 400
+    try:
+        # 先校验全部格式，避免任务启动后才发现输入错误。
+        for item in proxies:
+            normalize_check_proxy(item)
+        timeout = max(2, min(30, int(data.get("timeout", 8))))
+        max_workers = max(1, min(50, int(data.get("max_workers", 20))))
+    except (ValueError, TypeError) as exc:
+        return jsonify({"error": f"参数错误：{exc}"}), 400
+    run_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+    proxy_check_stop_event.clear()
+    with proxy_check_lock:
+        proxy_check_state = {
+            "running": True, "run_id": run_id, "total": len(proxies),
+            "completed": 0, "success_count": 0, "results": [], "message": "正在检测代理出口 IP",
+        }
+    proxy_check_thread = threading.Thread(
+        target=run_proxy_check, args=(run_id, proxies, timeout, max_workers), daemon=True
+    )
+    proxy_check_thread.start()
+    return jsonify({"ok": True, "run_id": run_id})
+
+
+@app.post("/api/proxy-check/stop")
+@login_required
+def api_proxy_check_stop():
+    if not verify_csrf():
+        return jsonify({"error": "CSRF 验证失败"}), 400
+    with proxy_check_lock:
+        if not proxy_check_state["running"]:
+            return jsonify({"error": "当前没有运行中的代理检测任务"}), 400
+        proxy_check_state["message"] = "正在停止，等待当前网络请求结束"
+    proxy_check_stop_event.set()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/proxy-check/download/<kind>")
+@login_required
+def api_proxy_check_download(kind):
+    if kind not in ("success.txt", "results.txt"):
+        abort(404)
+    with proxy_check_lock:
+        run_id = proxy_check_state.get("run_id")
+    if not run_id:
+        abort(404)
+    path = DATA_DIR / ("proxy-" + run_id) / kind
+    if not path.is_file():
+        abort(404)
+    return send_file(path, as_attachment=True, download_name="proxy-" + kind, mimetype="text/plain; charset=utf-8")
 
 
 @app.route("/")
