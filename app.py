@@ -375,6 +375,8 @@ def api_proxy_check_start():
         return jsonify({"error": "CSRF 验证失败，请刷新页面"}), 400
     if proxy_check_thread and proxy_check_thread.is_alive():
         return jsonify({"error": "代理有效性检测任务正在运行"}), 409
+    if worker_thread and worker_thread.is_alive():
+        return jsonify({"error": "直播源代理检测正在运行，请先结束该任务"}), 409
     data = request.get_json(silent=True) or {}
     proxies = parse_lines(data.get("proxies"))
     if not proxies:
@@ -485,6 +487,8 @@ def api_start():
         return jsonify({"error": "CSRF 验证失败，请刷新页面"}), 400
     if worker_thread and worker_thread.is_alive():
         return jsonify({"error": "当前已有测试任务正在运行"}), 409
+    if proxy_check_thread and proxy_check_thread.is_alive():
+        return jsonify({"error": "代理有效性检测正在运行，请先结束该任务"}), 409
 
     data = request.get_json(silent=True) or {}
     urls = parse_lines(data.get("urls"))
