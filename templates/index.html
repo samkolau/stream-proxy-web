@@ -119,7 +119,7 @@
       <div class="table-wrap">
         <table id="proxy-check-table"><thead><tr><th>#</th><th>代理地址</th><th>出口 IP</th><th>出口 IP 归属地</th><th>服务商</th><th>IP类型</th><th>延迟</th><th>检测结果</th></tr></thead><tbody id="check-result-body"><tr><td colspan="8" class="empty">暂无检测结果</td></tr></tbody></table>
       </div>
-      <p class="footnote">说明：通过实际出口 IP 查询国家/地区、城市和网络服务商（ip-api.com）；归属地或 IP 类型查询失败时显示为未知，不影响代理有效性判断；IP 类型依据 ip-api 的机房、代理和移动网络标记推断，未标记的普通 ISP 仅显示为疑似家宽/普通 ISP，并非确定结论。网页会隐藏代理认证密码；下载文件保留原始代理地址，请妥善保管。</p>
+      <p class="footnote">说明：出口 IP 和中文归属地优先由 myip.ipip.net 获取，解析失败时回退到 ipify；ISP、ASN 和 IP 类型由 ip-api.com 在后台补充，受免费接口限速影响可能稍后显示。后台查询失败不影响代理有效性判断；IP 类型是数据库推断，疑似家宽并非确定结论。网页会隐藏代理认证密码；下载文件保留原始代理地址，请妥善保管。</p>
     </section>
   </div>
   <footer>Private instance · 仅供已授权用户使用</footer>
