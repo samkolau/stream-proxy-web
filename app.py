@@ -275,6 +275,53 @@ proxy_check_state = {
 proxy_check_thread = None
 PROXY_IP_TEST_URL = "https://api.ipify.org?format=json"
 
+# ip-api.com 免费接口限制约 45 次/分钟；缓存重复出口 IP，并将不同 IP 查询间隔设为 1.5 秒。
+GEO_API_URL = "http://ip-api.com/json/"
+GEO_API_FIELDS = "status,message,country,countryCode,regionName,city,isp,org,as"
+geo_lookup_lock = threading.Lock()
+geo_lookup_cache = {}
+geo_last_request_at = 0.0
+
+
+def lookup_exit_ip_geo(ip):
+    global geo_last_request_at
+    with geo_lookup_lock:
+        if ip in geo_lookup_cache:
+            return geo_lookup_cache[ip].copy()
+
+        wait_seconds = 1.5 - (time.monotonic() - geo_last_request_at)
+        if wait_seconds > 0:
+            time.sleep(wait_seconds)
+        geo_last_request_at = time.monotonic()
+
+        try:
+            response = requests.get(
+                GEO_API_URL + ip,
+                params={"fields": GEO_API_FIELDS},
+                timeout=5,
+                headers={"User-Agent": "StreamProxyWeb/1.0"},
+            )
+            response.raise_for_status()
+            data = response.json()
+            if data.get("status") != "success":
+                return {}
+            geo = {
+                "country": data.get("country", ""),
+                "country_code": data.get("countryCode", ""),
+                "region": data.get("regionName", ""),
+                "city": data.get("city", ""),
+                "isp": data.get("isp", ""),
+                "organization": data.get("org", ""),
+                "asn": data.get("as", ""),
+            }
+            geo_lookup_cache[ip] = geo
+            return geo.copy()
+        except Exception:
+            # 归属地服务异常或限流不影响代理有效性。
+            return {}
+
+
+
 
 def normalize_check_proxy(value):
     raw = value.strip()
@@ -313,9 +360,18 @@ def check_exit_ip(proxy_text, timeout):
             exit_ip = response.text.strip()
         exit_ip = exit_ip.splitlines()[0].strip() if exit_ip else ""
         ipaddress.ip_address(exit_ip)
+        latency = round((time.perf_counter() - started) * 1000)
+        geo = lookup_exit_ip_geo(exit_ip)
         return {
             "proxy": original, "exit_ip": exit_ip,
-            "latency": round((time.perf_counter() - started) * 1000),
+            "country": geo.get("country", ""),
+            "country_code": geo.get("country_code", ""),
+            "region": geo.get("region", ""),
+            "city": geo.get("city", ""),
+            "isp": geo.get("isp", ""),
+            "organization": geo.get("organization", ""),
+            "asn": geo.get("asn", ""),
+            "latency": latency,
             "success": True, "error": "",
         }
     except Exception as exc:
@@ -349,7 +405,9 @@ def run_proxy_check(run_id, proxies, timeout, max_workers):
                     proxy_check_state["completed"] += 1
                     proxy_check_state["success_count"] = sum(1 for x in results if x["success"])
                 with (run_dir / "results.txt").open("a", encoding="utf-8") as f:
-                    f.write(f'{result["proxy"]} | {result["exit_ip"] or "-"} | {result["latency"]}ms | { "成功" if result["success"] else result["error"] }\n')
+                    location = " / ".join(x for x in (result.get("country", ""), result.get("region", ""), result.get("city", "")) if x) or "-"
+                    provider = result.get("isp") or result.get("organization") or "-"
+                    f.write(f'{result["proxy"]} | {result["exit_ip"] or "-"} | {location} | {provider} | {result.get("asn", "-")} | {result["latency"]}ms | { "成功" if result["success"] else result["error"] }\n')
                 if result["success"]:
                     with (run_dir / "success.txt").open("a", encoding="utf-8") as f:
                         f.write(result["proxy"] + "\n")
