@@ -196,7 +196,7 @@ async function refreshProxyCheckStatus() {
       $(id).classList.toggle("disabled", !hasRun);
       $(id).href = hasRun ? `/api/proxy-check/download/${kind}` : "#";
     }
-    if (!proxyCheckRunning && proxyCheckPoller) {
+    if (!proxyCheckRunning && !(Number(data.geo_pending) > 0) && proxyCheckPoller) {
       clearInterval(proxyCheckPoller);
       proxyCheckPoller = null;
     }
