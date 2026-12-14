@@ -322,7 +322,7 @@ def check_exit_ip(proxy_text, timeout):
         return {
             "proxy": proxy_text.strip(), "exit_ip": "",
             "latency": round((time.perf_counter() - started) * 1000),
-            "success": False, "error": re.sub(r"(://[^:/@\\s]+):([^@/\\s]+)@", r"\\1:****@", str(exc)).replace("\\n", " ")[:180],
+            "success": False, "error": re.sub(r"(://[^:/@\s]+):([^@/\s]+)@", r"\1:****@", str(exc)).replace("\n", " ")[:180],
         }
 
 
