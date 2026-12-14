@@ -277,7 +277,7 @@ PROXY_IP_TEST_URL = "https://api.ipify.org?format=json"
 
 # ip-api.com 免费接口限制约 45 次/分钟；缓存重复出口 IP，并将不同 IP 查询间隔设为 1.5 秒。
 GEO_API_URL = "http://ip-api.com/json/"
-GEO_API_FIELDS = "status,message,country,countryCode,regionName,city,isp,org,as"
+GEO_API_FIELDS = "status,message,country,countryCode,regionName,city,isp,org,as,mobile,proxy,hosting"
 geo_lookup_lock = threading.Lock()
 geo_lookup_cache = {}
 geo_last_request_at = 0.0
@@ -313,6 +313,9 @@ def lookup_exit_ip_geo(ip):
                 "isp": data.get("isp", ""),
                 "organization": data.get("org", ""),
                 "asn": data.get("as", ""),
+                "mobile": bool(data.get("mobile", False)),
+                "proxy": bool(data.get("proxy", False)),
+                "hosting": bool(data.get("hosting", False)),
             }
             geo_lookup_cache[ip] = geo
             return geo.copy()
@@ -340,6 +343,25 @@ def normalize_check_proxy(value):
     if scheme == "socks5":
         parsed = parsed._replace(scheme="socks5h")
     return raw, parsed.geturl()
+
+
+def classify_ip_type(geo):
+    """根据 ip-api 标记给出保守的 IP 类型判断；不把未标记机房直接等同于家宽。"""
+    hosting = geo.get("hosting") is True
+    proxy = geo.get("proxy") is True
+    mobile = geo.get("mobile") is True
+
+    if hosting and proxy:
+        return "机房代理 IP"
+    if hosting:
+        return "机房 IP"
+    if proxy:
+        return "代理/VPN IP"
+    if mobile:
+        return "移动网络 IP"
+    if geo.get("isp") or geo.get("organization"):
+        return "疑似家宽/普通 ISP"
+    return "未知"
 
 
 def check_exit_ip(proxy_text, timeout):
@@ -371,6 +393,10 @@ def check_exit_ip(proxy_text, timeout):
             "isp": geo.get("isp", ""),
             "organization": geo.get("organization", ""),
             "asn": geo.get("asn", ""),
+            "mobile": geo.get("mobile", False),
+            "proxy": geo.get("proxy", False),
+            "hosting": geo.get("hosting", False),
+            "ip_type": classify_ip_type(geo),
             "latency": latency,
             "success": True, "error": "",
         }
@@ -407,7 +433,7 @@ def run_proxy_check(run_id, proxies, timeout, max_workers):
                 with (run_dir / "results.txt").open("a", encoding="utf-8") as f:
                     location = " / ".join(x for x in (result.get("country", ""), result.get("region", ""), result.get("city", "")) if x) or "-"
                     provider = result.get("isp") or result.get("organization") or "-"
-                    f.write(f'{result["proxy"]} | {result["exit_ip"] or "-"} | {location} | {provider} | {result.get("asn", "-")} | {result["latency"]}ms | { "成功" if result["success"] else result["error"] }\n')
+                    f.write(f'{result["proxy"]} | {result["exit_ip"] or "-"} | {location} | {provider} | {result.get("ip_type", "-")} | {result.get("asn", "-")} | {result["latency"]}ms | { "成功" if result["success"] else result["error"] }\n')
                 if result["success"]:
                     with (run_dir / "success.txt").open("a", encoding="utf-8") as f:
                         f.write(result["proxy"] + "\n")
